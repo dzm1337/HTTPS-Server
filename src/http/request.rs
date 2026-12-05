@@ -1,15 +1,16 @@
-use crate::http::method::Method;
-
+use super::QueryString;
 use super::method::MethodError;
+use crate::http::method::Method;
 use std::convert::TryFrom;
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::str;
 use std::str::Utf8Error;
 
+#[derive(Debug)]
 pub struct Request<'buf> {
     path: &'buf str,
-    query_string: Option<&'buf str>,
+    query_string: Option<QueryString<'buf>>,
     method: Method,
 }
 
@@ -23,13 +24,12 @@ pub enum ParseError {
 impl<'buf> TryFrom<&'buf [u8]> for Request<'buf> {
     type Error = ParseError;
 
-    // GET /search?name=abc&sort=1 HTTP/1.1\r\n..HEADERS..
+    // GET /search?name=abc&sort=1 HTTP/1.1
     fn try_from(buf: &'buf [u8]) -> Result<Request<'buf>, Self::Error> {
         let request = str::from_utf8(buf)?;
-        let (method, request) = get_next_word(&request).ok_or(ParseError::InvalidRequest)?;
-        let (mut path, request) = get_next_word(&request).ok_or(ParseError::InvalidRequest)?;
-        let (proto, _) = get_next_word(&request).ok_or(ParseError::InvalidRequest)?;
-        println!("{:?}", proto);
+        let (method, request) = get_next_word(request).ok_or(ParseError::InvalidRequest)?;
+        let (mut path, request) = get_next_word(request).ok_or(ParseError::InvalidRequest)?;
+        let (proto, _) = get_next_word(request).ok_or(ParseError::InvalidRequest)?;
         if proto != "HTTP/1.1" {
             return Err(ParseError::InvalidProtocol);
         }
@@ -38,7 +38,7 @@ impl<'buf> TryFrom<&'buf [u8]> for Request<'buf> {
         let mut query_string = None;
 
         if let Some(i) = path.find('?') {
-            query_string = Some(&path[i + 1..]);
+            query_string = Some(QueryString::from(&path[i + 1..]));
             path = &path[..i]
         }
 
@@ -63,11 +63,15 @@ impl ParseError {
 
 fn get_next_word(request: &str) -> Option<(&str, &str)> {
     for (i, c) in request.chars().enumerate() {
-        if c == ' ' || c == '\r' {
+        if c == ' ' || c == '\r' || c == '\n' {
             return Some((&request[..i], &request[i + 1..]));
         }
     }
-    None
+    if request.is_empty() {
+        None
+    } else {
+        Some((request, ""))
+    }
 }
 
 impl Display for ParseError {
